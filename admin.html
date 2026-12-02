@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Crypt Admin</title>
+<style>
+:root{--bg:#14161d;--fg:#e8e8e8;--card:#1e222c;--line:#334;--ac:#4a8a5a;--bad:#a33}
+@media(prefers-color-scheme:light){:root{--bg:#f3f4f7;--fg:#1a1c22;--card:#fff;--line:#ccd;--ac:#2f7a46;--bad:#c33}}
+body{margin:0;padding:10px;background:var(--bg);color:var(--fg);font:14px/1.4 monospace}
+h1{font-size:18px;margin:0 0 8px}
+button{background:var(--card);color:var(--fg);border:2px solid var(--ac);padding:4px 9px;margin:2px;font:inherit;cursor:pointer;border-radius:3px}
+button.on,button:hover{background:var(--ac);color:#fff}button.del{border-color:var(--bad)}button.del:hover{background:var(--bad)}
+input,textarea{background:var(--card);color:var(--fg);border:1px solid var(--line);padding:4px;font:inherit;border-radius:3px}
+input.n{width:70px}.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:3px 5px;text-align:left;white-space:nowrap}
+#msg{min-height:1.4em;margin:6px 0;color:var(--ac)}#msg.err{color:var(--bad)}.card{background:var(--card);border:1px solid var(--line);padding:8px;margin:6px 0;border-radius:4px}
+textarea{width:100%;box-sizing:border-box;height:90px}
+</style></head><body>
+<h1>PIXEL CRYPT ADMIN</h1>
+<div id="login" class="card">Admin key <input id="key" type="password" size="22" autocomplete="off"> <button id="go">Enter</button></div>
+<div id="app" hidden>
+<nav id="nav"></nav><div id="msg"></div><div id="view"></div></div>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let KEY=''; try{KEY=sessionStorage.getItem('ak')||''}catch(e){}
+const say=(t,e)=>{$('msg').textContent=t;$('msg').className=e?'err':''};
+async function api(path,method='GET',body){const r=await fetch('/api/admin/'+path,{method,headers:{'x-admin-key':KEY,'content-type':'application/json'},body:method=='GET'?undefined:JSON.stringify(body||{})});
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(r.status==401){try{sessionStorage.removeItem('ak')}catch(e){}}throw new Error(j.error||'Error '+r.status)}return j}
+const when=t=>t?new Date(t).toLocaleString():'-';
+const TABS={stats:'Overview',users:'Users',records:'Records',stages:'Stages',runs:'Runs',sql:'SQL'};
+function nav(t){$('nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-t="${k}" class="${k==t?'on':''}">${v}</button>`).join('');
+ document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>show(b.dataset.t))}
+async function show(t){nav(t);say('Loading...');try{await VIEWS[t]();say('')}catch(e){say(e.message,1);if(/key/i.test(e.message)){$('app').hidden=true;$('login').hidden=false}}}
+async function act(fn,ok,reload){try{await fn();say(ok);if(reload)reload()}catch(e){say(e.message,1)}}
+/* row helpers: numbers are inline-editable inputs */
+const num=(f,v)=>`<input class="n" data-f="${f}" value="${esc(v)}">`;
+const rowVals=tr=>Object.fromEntries([...tr.querySelectorAll('[data-f]')].map(i=>[i.dataset.f,i.value]));
+const VIEWS={
+ async stats(){const s=await api('stats');$('view').innerHTML='<div class="card">'+Object.entries(s).map(([k,v])=>`${esc(k)}: <b>${esc(v)}</b>`).join(' &nbsp;·&nbsp; ')+'</div><button id="cl">Clean up expired sessions</button>';
+  $('cl').onclick=()=>act(async()=>{const r=await api('cleanup','POST');say(`Deleted ${r.sessions_deleted} sessions, ${r.signups_deleted} sign-up log rows`)},'',null)},
+ async users(){const q=($('uq')||{}).value||'',rows=await api('users?q='+encodeURIComponent(q));
+  $('view').innerHTML=`<div class="card"><b>Add user</b> <input id="nu" placeholder="username" size="12"> <input id="np" placeholder="password" type="password" size="12"> <button id="au">INSERT user</button></div>
+  <div class="card">Search <input id="uq" value="${esc(q)}" size="12"> <button id="sq">Search</button></div>
+  <div class="wrap"><table><tr><th>user</th><th>score</th><th>room</th><th>runs</th><th>fails</th><th>created</th><th></th></tr>${rows.map(u=>`<tr data-k="${esc(u.k)}"><td>${esc(u.name)}</td><td>${u.score}</td><td>${u.room}</td><td>${u.runs}</td><td>${u.fails}${u.lockto>Date.now()?' 🔒':''}</td><td>${when(u.created)}</td>
+  <td><button data-a="rn">Rename</button><button data-a="pw">New password</button><button data-a="ul">Unlock</button><button class="del" data-a="del">DELETE</button></td></tr>`).join('')}</table></div>`;
+  $('au').onclick=()=>act(()=>api('users','POST',{username:$('nu').value,password:$('np').value}),'User created',()=>show('users'));
+  $('sq').onclick=()=>show('users');
+  document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const k=b.closest('tr').dataset.k,a=b.dataset.a;
+   if(a=='del'){if(confirm('Delete user '+k+' and ALL their data?'))act(()=>api('users','DELETE',{k}),'User deleted',()=>show('users'))}
+   if(a=='rn'){const n=prompt('New username for '+k);if(n)act(()=>api('users','PUT',{k,username:n}),'Renamed',()=>show('users'))}
+   if(a=='pw'){const n=prompt('New password for '+k+' (6+ chars)');if(n)act(()=>api('users','PUT',{k,password:n}),'Password changed',null)}
+   if(a=='ul')act(()=>api('users','PUT',{k,unlock:1}),'Unlocked',()=>show('users'))})},
+ async records(){const rows=await api('records');
+  $('view').innerHTML=`<div class="card"><b>Add / replace record</b> user key <input id="rk" size="10"> hero <input id="rh" size="7"> ${['score','room','kills','gems','boss','runs'].map(f=>`${f} <input class="n" id="r_${f}" value="0">`).join(' ')} <button id="ar">UPSERT</button></div>
+  <div class="wrap"><table><tr><th>user</th><th>hero</th><th>score</th><th>room</th><th>kills</th><th>gems</th><th>boss</th><th>runs</th><th></th></tr>${rows.map(r=>`<tr data-k="${esc(r.k)}"><td>${esc(r.name)}</td><td data-h="${esc(r.hero)}">${esc(r.hero)}</td>${['score','room','kills','gems','boss','runs'].map(f=>`<td>${num(f,r[f])}</td>`).join('')}<td><button data-a="save">UPDATE</button><button class="del" data-a="del">DELETE</button></td></tr>`).join('')}</table></div>`;
+  $('ar').onclick=()=>act(()=>api('records','POST',{k:$('rk').value,hero:$('rh').value,...Object.fromEntries(['score','room','kills','gems','boss','runs'].map(f=>[f,$('r_'+f).value]))}),'Saved',()=>show('records'));
+  document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const tr=b.closest('tr'),k=tr.dataset.k;
+   if(b.dataset.a=='save')act(()=>api('records','PUT',{k,hero:tr.querySelector('[data-h]').dataset.h,...rowVals(tr)}),'Updated',null);
+   else if(confirm('Delete record of '+k+'?'))act(()=>api('records','DELETE',{k}),'Deleted',()=>show('records'))})},
+ async stages(){const room=($('sr')||{}).value||'',rows=await api('stages?room='+(parseInt(room)||0));
+  $('view').innerHTML=`<div class="card"><b>Add / replace stage record</b> user key <input id="sk" size="10"> room <input class="n" id="s_room" value="1"> time(s) <input class="n" id="s_time" value="20"> kills <input class="n" id="s_kills" value="3"> <button id="as">UPSERT</button></div>
+  <div class="card">Filter by room <input class="n" id="sr" value="${esc(room)}"> <button id="sf">Filter</button> <button class="del" id="dr">DELETE all records of this room</button></div>
+  <div class="wrap"><table><tr><th>room</th><th>user</th><th>best time (s)</th><th>best kills</th><th>clears</th><th></th></tr>${rows.map(r=>`<tr data-k="${esc(r.k)}" data-r="${r.room}"><td>${r.room}</td><td>${esc(r.name)}</td><td>${num('best_time',r.best_time)}</td><td>${num('best_kills',r.best_kills)}</td><td>${num('clears',r.clears)}</td><td><button data-a="save">UPDATE</button><button class="del" data-a="del">DELETE</button></td></tr>`).join('')}</table></div>`;
+  $('as').onclick=()=>act(()=>api('stages','POST',{k:$('sk').value,room:$('s_room').value,best_time:$('s_time').value,best_kills:$('s_kills').value}),'Saved',()=>show('stages'));
+  $('sf').onclick=()=>show('stages');
+  $('dr').onclick=()=>{const r=parseInt($('sr').value);if(r&&confirm('Delete every record of room '+r+'?'))act(()=>api('stages','DELETE',{room:r}),'Deleted',()=>show('stages'))};
+  document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const tr=b.closest('tr'),k=tr.dataset.k,room=+tr.dataset.r;
+   if(b.dataset.a=='save')act(()=>api('stages','PUT',{k,room,...rowVals(tr)}),'Updated',null);
+   else if(confirm('Delete '+k+' room '+room+'?'))act(()=>api('stages','DELETE',{k,room}),'Deleted',()=>show('stages'))})},
+ async runs(){const k=($('rq')||{}).value||'',rows=await api('runs?k='+encodeURIComponent(k));
+  $('view').innerHTML=`<div class="card">User key <input id="rq" value="${esc(k)}" size="12"> <button id="rf">Filter</button> <button class="del" id="ra">DELETE all runs of this user</button></div>
+  <div class="wrap"><table><tr><th>id</th><th>user</th><th>hero</th><th>room</th><th>score</th><th>kills</th><th>gems</th><th>when</th><th></th></tr>${rows.map(r=>`<tr data-id="${r.id}"><td>${r.id}</td><td>${esc(r.name)}</td><td>${esc(r.hero)}</td><td>${r.room}</td><td>${r.score}</td><td>${r.kills}</td><td>${r.gems}</td><td>${when(r.ts)}</td><td><button class="del">DELETE</button></td></tr>`).join('')}</table></div>`;
+  $('rf').onclick=()=>show('runs');
+  $('ra').onclick=()=>{const u=$('rq').value.trim();if(u&&confirm('Delete all runs of '+u+'?'))act(()=>api('runs','DELETE',{k:u}),'Deleted',()=>show('runs'))};
+  document.querySelectorAll('tr[data-id] button').forEach(b=>b.onclick=()=>act(()=>api('runs','DELETE',{id:+b.closest('tr').dataset.id}),'Deleted',()=>show('runs')))},
+ async sql(){const EX={'SELECT':"SELECT name, score, room FROM pc_records ORDER BY score DESC LIMIT 10",'JOIN':"SELECT u.name, r.score FROM pc_users u JOIN pc_records r ON r.k = u.k ORDER BY r.score DESC",'GROUP BY':"SELECT hero, COUNT(*) AS runs, AVG(score) AS avg_score FROM pc_runs GROUP BY hero HAVING COUNT(*) >= 1",'INSERT':"INSERT INTO pc_reg(ip, ts) VALUES('9.9.9.9', 0)",'UPDATE':"UPDATE pc_stages SET best_time = best_time + 1 WHERE room = 1",'DELETE':"DELETE FROM pc_reg WHERE ip = '9.9.9.9'"};
+  $('view').innerHTML=`<div class="card">One statement at a time. Tables starting with pc_ only. Create / alter / drop tables in schema.sql or the D1 console.<br>${Object.keys(EX).map(k=>`<button data-e="${k}">${k}</button>`).join('')}
+  <textarea id="sql" spellcheck="false">${esc(EX.SELECT)}</textarea><button id="run">Run</button></div><div id="out" class="wrap"></div>`;
+  document.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>$('sql').value=EX[b.dataset.e]);
+  $('run').onclick=()=>act(async()=>{const r=await api('sql','POST',{sql:$('sql').value});
+   if(r.rows){const ks=r.rows[0]?Object.keys(r.rows[0]):[];$('out').innerHTML='<table><tr>'+ks.map(k=>`<th>${esc(k)}</th>`).join('')+'</tr>'+r.rows.map(o=>'<tr>'+ks.map(k=>`<td>${esc(o[k])}</td>`).join('')+'</tr>').join('')+`</table>${r.count} row(s)`}
+   else $('out').textContent=r.changes+' row(s) changed';},'Done',null)}};
+async function enter(){KEY=$('key').value.trim()||KEY;try{await api('stats');try{sessionStorage.setItem('ak',KEY)}catch(e){}$('login').hidden=true;$('app').hidden=false;show('stats')}catch(e){$('login').hidden=false;alert(e.message)}}
+$('go').onclick=enter;$('key').onkeydown=e=>{if(e.key=='Enter')enter()};if(KEY)enter();
+</script></body></html>

@@ -1,0 +1,22 @@
+# Pixel Crypt on Cloudflare Workers + D1
+# Uses your EXISTING D1 database "lorie" (tables all start with pc_, so nothing else in it is touched).
+name = "pixel-crypt"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# The game (public/index.html) and admin page (public/admin.html) are static assets; worker.js handles /api/*
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lorie"
+database_id = "PASTE_FULL_LORIE_DATABASE_ID_HERE"   # Cloudflare dashboard > Storage & Databases > D1 > lorie > copy the full ID
+
+# Optional: lower this ONLY if the Free plan shows CPU-limit errors on login (set BEFORE anyone registers)
+# [vars]
+# PBKDF2_ITER = "20000"
+
+# Admin password for /admin.html is a SECRET, never put it in this file:
+#   npx wrangler secret put ADMIN_KEY
